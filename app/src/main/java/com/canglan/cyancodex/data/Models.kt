@@ -8,6 +8,8 @@ data class ApiResp<T>(
     val data: T? = null,
     val error: String? = null,
     @SerializedName("need_totp") val needTotp: Boolean = false,   // 登录需两步验证码
+    // 服务端限流时回传的剩余等待秒数 (429 的 Retry-After 会被 Gson 层丢掉, 只能走 body)
+    @SerializedName("retry_after") val retryAfter: Int = 0,
 )
 
 // ---- 用户/认证 ----
