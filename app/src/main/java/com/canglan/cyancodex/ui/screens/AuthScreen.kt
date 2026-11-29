@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavHostController
 import com.canglan.cyancodex.data.ApiClient
+import com.canglan.cyancodex.data.CodeCooldown
 import com.canglan.cyancodex.data.Session
 import com.canglan.cyancodex.ui.AppState
 import com.canglan.cyancodex.ui.components.safeApi
@@ -80,24 +81,34 @@ fun AuthScreen(nav: NavHostController, asGate: Boolean = false) {
         if (!isLogin) refreshCaptcha()
     }
 
-    // 发送邮箱验证码 (60s 倒计时)
+    // 发送邮箱验证码: 冷却持久化, 服务端回传 retry_after 时以服务端剩余秒数为准
     fun sendCode() {
-        if (!email.contains("@")) { error = "请先填写正确的邮箱"; return }
+        val em = email.trim()
+        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(em).matches()) { error = "请先填写正确的邮箱"; return }
+        val wait = CodeCooldown.remain(ctx, em)
+        if (wait > 0) { error = "请 ${wait} 秒后再试"; return }
         scope.launch {
             sending = true
-            val r = safeApi { ApiClient.get().sendEmailCode(mapOf("email" to email.trim())) }
+            val r = safeApi { ApiClient.get().sendEmailCode(mapOf("email" to em)) }
             sending = false
             if (r.ok) {
                 error = ""
-                countdown = 60
+                CodeCooldown.start(ctx, em, CodeCooldown.DEFAULT_SECONDS)
             } else {
+                // 被限流时按服务端给的剩余秒数锁按钮, 避免"越点越频繁"
+                if (r.retryAfter > 0) CodeCooldown.start(ctx, em, r.retryAfter)
                 error = r.error ?: "发送失败"
             }
         }
     }
 
-    LaunchedEffect(countdown) {
-        if (countdown > 0) { delay(1000); countdown-- }
+    // 倒计时唯一来源 = 持久化冷却, 每 0.5s 同步一次 (切换页面/界面重建都不会归零)
+    LaunchedEffect(email) {
+        while (true) {
+            val left = CodeCooldown.remain(ctx, email.trim())
+            if (left != countdown) countdown = left
+            delay(500)
+        }
     }
 
     fun submit() {

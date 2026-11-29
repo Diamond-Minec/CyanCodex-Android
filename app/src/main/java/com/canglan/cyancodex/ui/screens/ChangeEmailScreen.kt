@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import com.canglan.cyancodex.data.ApiClient
+import com.canglan.cyancodex.data.CodeCooldown
 import com.canglan.cyancodex.ui.components.AppTopBar
 import com.canglan.cyancodex.ui.components.safeApi
 import kotlinx.coroutines.delay
@@ -28,23 +29,34 @@ fun ChangeEmailScreen(nav: NavHostController) {
     var msg by remember { mutableStateOf("") }
     var countdown by remember { mutableStateOf(0) }
 
+    // 发送验证码: 冷却持久化 (与注册页共用同一份), 服务端 retry_after 优先
     fun sendCode() {
-        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(email.trim()).matches()) {
+        val em = email.trim()
+        if (!android.util.Patterns.EMAIL_ADDRESS.matcher(em).matches()) {
             msg = "邮箱格式不正确"
             return
         }
+        val wait = CodeCooldown.remain(ctx, em)
+        if (wait > 0) { msg = "请 ${wait} 秒后再试"; return }
         scope.launch {
             busy = true; msg = ""
-            val r = safeApi { ApiClient.get().sendEmailCode(mapOf("email" to email.trim())) }
+            val r = safeApi { ApiClient.get().sendEmailCode(mapOf("email" to em)) }
             busy = false
             if (r.ok) {
-                msg = "验证码已发送到 $email"
-                countdown = 60
-                while (countdown > 0) {
-                    delay(1000)
-                    countdown--
-                }
-            } else msg = r.error ?: "发送失败"
+                msg = "验证码已发送到 $em"
+                CodeCooldown.start(ctx, em, CodeCooldown.DEFAULT_SECONDS)
+            } else {
+                if (r.retryAfter > 0) CodeCooldown.start(ctx, em, r.retryAfter)
+                msg = r.error ?: "发送失败"
+            }
+        }
+    }
+
+    LaunchedEffect(email) {
+        while (true) {
+            val left = CodeCooldown.remain(ctx, email.trim())
+            if (left != countdown) countdown = left
+            delay(500)
         }
     }
 
